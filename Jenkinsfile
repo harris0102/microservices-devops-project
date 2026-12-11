@@ -103,7 +103,7 @@ pipeline {
                     docker create --name e2e-runner --network e2e-test-net \
                         -w /workspace \
                         -e VOTE_URL="http://vote:80" \
-                        -e RESULT_URL="http://result:80" \
+                        -e RESULT_URL="http://result:4000" \
                         -e SELENIUM_HUB="http://selenium-chrome:4444/wd/hub" \
                         python:3.11-slim \
                         sh -c "pip install --no-cache-dir pytest selenium && pytest selenium-tests/test_e2e.py --junitxml=/workspace/selenium-results.xml"
