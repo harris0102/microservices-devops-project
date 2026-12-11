@@ -14,7 +14,7 @@ pipeline {
                 sh '''
                     echo "=== Repository & Branch Information ==="
                     git remote -v
-                    echo "Branch: $(git rev-parse --abbrev-ref HEAD)"
+                    echo "Branch: ${GIT_BRANCH}"
                     echo "Commit: $(git rev-parse HEAD)"
                     git status -s
                     echo "Checkout Status: SUCCESS"
@@ -26,23 +26,17 @@ pipeline {
             parallel {
                 stage('Build Vote') {
                     steps {
-                        sh '''
-                            docker run --rm -v "$PWD/vote:/app" -w /app python:3.11-slim \
-                            sh -c "pip install --no-cache-dir -r requirements.txt && python -m py_compile app.py"
-                        '''
+                        sh 'docker build -t vote-build-check ./vote'
                     }
                 }
                 stage('Build Result') {
                     steps {
-                        sh '''
-                            docker run --rm -v "$PWD/result:/app" -w /app node:18-alpine \
-                            sh -c "npm install --silent && node -c server.js"
-                        '''
+                        sh 'docker build -t result-build-check ./result'
                     }
                 }
                 stage('Build Worker') {
                     steps {
-                        sh 'docker build -t worker-build-check ./worker'
+                        sh 'docker build --build-arg BUILDPLATFORM=linux/amd64 -t worker-build-check ./worker'
                     }
                 }
             }
@@ -52,9 +46,11 @@ pipeline {
             steps {
                 sh '''
                     mkdir -p test-reports
-                    docker run --rm -v "$PWD/vote:/app" -w /app python:3.11-slim \
-                    sh -c "pip install --no-cache-dir -r requirements.txt pytest && pytest tests/ --junitxml=/app/unit-results.xml"
-                    cp vote/unit-results.xml test-reports/unit-results.xml
+                    docker rm -f vote-unit-runner || true
+                    docker run --name vote-unit-runner vote-build-check \
+                        sh -c "pip install --no-cache-dir pytest && pytest tests/ --junitxml=/usr/local/app/unit-results.xml"
+                    docker cp vote-unit-runner:/usr/local/app/unit-results.xml test-reports/unit-results.xml
+                    docker rm -f vote-unit-runner || true
                 '''
             }
             post {
@@ -70,9 +66,12 @@ pipeline {
                     sh '''
                         echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
 
-                        docker build -t ${DOCKERHUB_USER}/voting-vote:${IMAGE_TAG} -t ${DOCKERHUB_USER}/voting-vote:latest ./vote
-                        docker build -t ${DOCKERHUB_USER}/voting-worker:${IMAGE_TAG} -t ${DOCKERHUB_USER}/voting-worker:latest ./worker
-                        docker build -t ${DOCKERHUB_USER}/voting-result:${IMAGE_TAG} -t ${DOCKERHUB_USER}/voting-result:latest ./result
+                        docker tag vote-build-check ${DOCKERHUB_USER}/voting-vote:${IMAGE_TAG}
+                        docker tag vote-build-check ${DOCKERHUB_USER}/voting-vote:latest
+                        docker tag worker-build-check ${DOCKERHUB_USER}/voting-worker:${IMAGE_TAG}
+                        docker tag worker-build-check ${DOCKERHUB_USER}/voting-worker:latest
+                        docker tag result-build-check ${DOCKERHUB_USER}/voting-result:${IMAGE_TAG}
+                        docker tag result-build-check ${DOCKERHUB_USER}/voting-result:latest
 
                         docker push ${DOCKERHUB_USER}/voting-vote:${IMAGE_TAG}
                         docker push ${DOCKERHUB_USER}/voting-vote:latest
@@ -89,7 +88,7 @@ pipeline {
             steps {
                 sh '''
                     docker network create e2e-test-net || true
-                    docker rm -f test-redis test-db test-vote test-worker test-result selenium-chrome || true
+                    docker rm -f test-redis test-db test-vote test-worker test-result selenium-chrome e2e-runner || true
 
                     docker run -d --name test-redis --network e2e-test-net --network-alias redis redis:alpine
                     docker run -d --name test-db --network e2e-test-net --network-alias db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:15-alpine
@@ -101,23 +100,28 @@ pipeline {
                     sleep 8
 
                     mkdir -p test-reports selenium-tests/screenshots
-                    docker run --rm --network e2e-test-net \
-                        -v "$PWD:/workspace" -w /workspace \
+                    docker create --name e2e-runner --network e2e-test-net \
+                        -w /workspace \
                         -e VOTE_URL="http://vote:80" \
                         -e RESULT_URL="http://result:80" \
                         -e SELENIUM_HUB="http://selenium-chrome:4444/wd/hub" \
                         python:3.11-slim \
-                        sh -c "pip install --no-cache-dir pytest selenium && pytest selenium-tests/test_e2e.py --junitxml=test-reports/selenium-results.xml"
+                        sh -c "pip install --no-cache-dir pytest selenium && pytest selenium-tests/test_e2e.py --junitxml=/workspace/selenium-results.xml"
+                    docker cp selenium-tests e2e-runner:/workspace/selenium-tests
+                    docker start -a e2e-runner
                 '''
             }
             post {
                 always {
-                    junit allowEmptyResults: false, testResults: 'test-reports/selenium-results.xml'
-                    archiveArtifacts artifacts: 'selenium-tests/screenshots/*.png', allowEmptyArchive: true
                     sh '''
-                        docker rm -f test-redis test-db test-vote test-worker test-result selenium-chrome || true
+                        mkdir -p test-reports selenium-tests/screenshots
+                        docker cp e2e-runner:/workspace/selenium-results.xml test-reports/selenium-results.xml || true
+                        docker cp e2e-runner:/workspace/selenium-tests/screenshots/. selenium-tests/screenshots/ || true
+                        docker rm -f test-redis test-db test-vote test-worker test-result selenium-chrome e2e-runner || true
                         docker network rm e2e-test-net || true
                     '''
+                    junit allowEmptyResults: true, testResults: 'test-reports/selenium-results.xml'
+                    archiveArtifacts artifacts: 'selenium-tests/screenshots/*.png', allowEmptyArchive: true
                 }
             }
         }
