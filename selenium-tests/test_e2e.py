@@ -9,6 +9,16 @@ VOTE_URL = os.getenv("VOTE_URL", "http://vote:80")
 RESULT_URL = os.getenv("RESULT_URL", "http://result:80")
 SELENIUM_HUB = os.getenv("SELENIUM_HUB", "http://selenium-chrome:4444/wd/hub")
 
+def open_with_retry(driver, url, retries=10, delay=2):
+    for i in range(retries):
+        try:
+            driver.get(url)
+            return
+        except Exception as e:
+            if i == retries - 1:
+                raise e
+            time.sleep(delay)
+
 def test_voting_end_to_end():
     opts = Options()
     opts.add_argument("--headless=new")
@@ -18,14 +28,14 @@ def test_voting_end_to_end():
     driver = webdriver.Remote(command_executor=SELENIUM_HUB, options=opts)
     try:
         # Workflow 1: Load Vote UI and cast a vote for Option A (Cats)
-        driver.get(VOTE_URL)
+        open_with_retry(driver, VOTE_URL)
         time.sleep(2)
         assert "Cats" in driver.page_source or "Dogs" in driver.page_source
         driver.find_element(By.ID, "a").click()
         time.sleep(3)
 
         # Workflow 2: Load Result UI and verify vote tally renders
-        driver.get(RESULT_URL)
+        open_with_retry(driver, RESULT_URL)
         time.sleep(3)
         body = driver.find_element(By.TAG_NAME, "body").text
         assert "VOTE" in body.upper() or "%" in body

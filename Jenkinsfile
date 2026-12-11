@@ -92,7 +92,7 @@ pipeline {
 
                     docker run -d --name test-redis --network e2e-test-net --network-alias redis redis:alpine
                     docker run -d --name test-db --network e2e-test-net --network-alias db -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres postgres:15-alpine
-                    sleep 5
+                    until docker exec test-db pg_isready -U postgres; do sleep 2; done
                     docker run -d --name test-vote --network e2e-test-net --network-alias vote ${DOCKERHUB_USER}/voting-vote:${IMAGE_TAG}
                     docker run -d --name test-worker --network e2e-test-net ${DOCKERHUB_USER}/voting-worker:${IMAGE_TAG}
                     docker run -d --name test-result --network e2e-test-net --network-alias result ${DOCKERHUB_USER}/voting-result:${IMAGE_TAG}
