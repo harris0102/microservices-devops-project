@@ -1,9 +1,9 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  name: result
   labels:
     app: result
-  name: result
 spec:
   replicas: 1
   selector:
@@ -15,8 +15,21 @@ spec:
         app: result
     spec:
       containers:
-      - image: dockersamples/examplevotingapp_result
-        name: result
+      - name: result
+        image: harrydocker0102/voting-result:latest
+        imagePullPolicy: Always
         ports:
         - containerPort: 80
-          name: result
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: result
+spec:
+  type: NodePort
+  ports:
+  - port: 5001
+    targetPort: 80
+    nodePort: 31001
+  selector:
+    app: result
